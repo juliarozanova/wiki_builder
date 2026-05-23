@@ -72,6 +72,7 @@ def render_inline_md(text: str) -> str:
     result = restore_math(result, placeholders)
     # Strip outer <p> tag added by markdown for single-paragraph input
     result = re.sub(r"^\s*<p>(.*)</p>\s*$", r"\1", result, flags=re.DOTALL)
+    
     return result
 
 
@@ -84,9 +85,15 @@ def render_flashcards_html(cards: list) -> str:
         a_html = render_inline_md(c["a"])
         items += (
             f'<div class="fc" onclick="this.classList.toggle(\'open\')">'
-            f'<div class="fc-q"><span class="fc-label">Q</span>{q_html}'
-            f'<span class="fc-hint">click to reveal</span></div>'
-            f'<div class="fc-a"><span class="fc-label fc-label-a">A</span>{a_html}</div>'
+            f'<div class="fc-q">'
+            f'<span class="fc-label">Q</span>'
+            f'<div class="fc-text">{q_html}</div>'
+            f'<span class="fc-hint">click to reveal</span>'
+            f'</div>'
+            f'<div class="fc-a">'
+            f'<span class="fc-label fc-label-a">A</span>'
+            f'<div class="fc-text">{a_html}</div>'
+            f'</div>'
             f'</div>'
         )
     return f'<div class="fc-section"><h2 class="fc-heading">Flashcards</h2>{items}</div>'
@@ -94,10 +101,17 @@ def render_flashcards_html(cards: list) -> str:
 
 # ─── Vault loading ─────────────────────────────────────────────────────────────
 
+def extract_title_from_markdown(raw: str) -> str:
+    """Extract title from first # heading in markdown, fallback to filename."""
+    m = re.search(r"^#\s+(.+?)(?:\n|$)", raw, re.MULTILINE)
+    return m.group(1).strip() if m else None
+
+
 def load_vault(vault_dir: Path) -> tuple:
     """Returns (pages dict, svgs dict)."""
     pages = {}
     svgs = {}
+    section_titles = {}  # Map section folder name to its pretty title from README
 
     for path in sorted(vault_dir.rglob("*")):
         if path.is_dir():
@@ -110,10 +124,21 @@ def load_vault(vault_dir: Path) -> tuple:
 
         rel = path.relative_to(vault_dir)
         parts = rel.parts
-        title = path.stem
-        slug = slugify(title)
-        section = parts[0] if len(parts) > 1 else ""
         raw = path.read_text(encoding="utf-8")
+
+        # Extract title from first # heading, fallback to filename
+        title = extract_title_from_markdown(raw)
+        if not title:
+            title = path.stem
+
+        slug = slugify(title)
+        section_folder = parts[0] if len(parts) > 1 else ""
+
+        # For README.md files, cache the section title and skip adding to pages
+        if path.name == "README.md" and section_folder and section_folder not in section_titles:
+            section_titles[section_folder] = title
+            continue  # Don't add README to pages dict
+
         plain = re.sub(r"[#*_`\[\]>~]", "", raw)
         plain = re.sub(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]", r"\1", plain)
 
@@ -123,12 +148,12 @@ def load_vault(vault_dir: Path) -> tuple:
         pages[slug] = {
             "title": title,
             "slug": slug,
-            "section": section,
+            "section": section_folder,
             "raw": raw,
             "plain": plain,
         }
 
-    return pages, svgs
+    return pages, svgs, section_titles
 
 
 # ─── Page conversion ───────────────────────────────────────────────────────────
@@ -194,6 +219,7 @@ def convert_page(md_text: str, all_slugs: set, svgs: dict) -> tuple:
     )
     content_html = md.convert(md_text)
     content_html = restore_math(content_html, math_placeholders)
+
     return content_html + render_flashcards_html(cards), cards
 
 
@@ -359,6 +385,17 @@ body {
 #page-content code { font-family:var(--font-mono); font-size:0.84em; background:var(--bg-code); padding:2px 5px; border-radius:3px; color:var(--code-color); }
 #page-content pre { background:var(--bg-code); border:1px solid var(--border); border-left:3px solid var(--pre-border-left-color); border-radius:var(--radius); padding:14px 16px; overflow-x:auto; margin:1em 0; font-size:0.85rem; line-height:1.6; }
 #page-content pre code { background:none; padding:0; font-size:inherit; color:inherit; }
+/* Syntax highlighting */
+#page-content .hljs { background: inherit; color: inherit; padding: 0; }
+#page-content .hljs-attr { color: #e45649; }
+#page-content .hljs-literal { color: #0184bc; }
+#page-content .hljs-number { color: #986801; }
+#page-content .hljs-string { color: #50a14f; }
+#page-content .hljs-title { color: #4078f2; }
+#page-content .hljs-params { color: #383a42; }
+#page-content .hljs-built_in { color: #c18401; }
+#page-content .hljs-keyword { color: #a626a4; }
+#page-content .hljs-comment { color: #a0a1a7; font-style: italic; }
 
 #page-content table { border-collapse:collapse; width:100%; margin:1.2em 0; font-size:0.9rem; border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }
 #page-content th { background:var(--th-bg); color:var(--th-text); font-weight:700; text-align:left; padding:8px 13px; border-bottom:2px solid var(--border); }
@@ -388,31 +425,42 @@ body {
 }
 .fc:hover { border-color: var(--teal); }
 .fc.open { border-color: var(--teal); }
-.fc-q {
-  padding: 12px 16px; background: var(--bg-card);
-  display: flex; align-items: baseline; gap: 10px;
+.fc-q, .fc-a {
+  padding: 12px 16px;
+  display: flex; align-items: flex-start; gap: 10px;
   font-size: 0.92rem;
 }
+.fc-q { background: var(--bg-card); }
+.fc-a {
+  display: none; background: var(--fc-a-bg);
+  border-top: 1px solid var(--border);
+}
+.fc.open .fc-a { display: flex; }
 .fc-label {
   flex-shrink: 0; font-size: 0.65rem; font-weight: 800;
   letter-spacing: 0.1em; text-transform: uppercase;
   background: var(--teal); color: var(--cream);
-  border-radius: 3px; padding: 1px 6px;
+  border-radius: 3px; padding: 1px 6px; margin-top: 2px;
 }
 .fc-label-a { background: var(--fc-label-a-bg); }
+.fc-text {
+  flex: 1; line-height: 1.5;
+}
 .fc-hint {
   margin-left: auto; font-size: 0.72rem; color: var(--text-muted);
-  font-style: italic; flex-shrink: 0;
+  font-style: italic; flex-shrink: 0; margin-top: 2px;
   transition: opacity var(--trans);
 }
 .fc.open .fc-hint { opacity: 0; }
-.fc-a {
-  display: none; padding: 12px 16px;
-  background: var(--fc-a-bg);
-  border-top: 1px solid var(--border);
-  font-size: 0.92rem; align-items: baseline; gap: 10px;
+.fc-text code {
+  padding: 2px 4px; font-size: 0.88em; white-space: nowrap;
 }
-.fc.open .fc-a { display: flex; }
+.fc-text .math-inline {
+  display: inline; margin: 0 1px; white-space: nowrap;
+}
+.fc-text .math-display {
+  display: block; margin: 0.5em 0; text-align: center;
+}
 
 /* ── Test Me! page ── */
 #tm-wrap {
@@ -523,6 +571,7 @@ function navigateTo(slug, pushState = true) {
   const contentEl = document.getElementById('page-content');
   contentEl.innerHTML = page.html;
   renderMath(contentEl);
+  highlightCode(contentEl);
 
   document.querySelectorAll('a.wikilink').forEach(a => {
     a.addEventListener('click', e => { e.preventDefault(); navigateTo(a.dataset.target); });
@@ -646,6 +695,23 @@ function renderMath(container) {
   });
 }
 
+// ── Code highlighting ────────────────────────────────────────────────────────
+function highlightCode(container) {
+  if (typeof hljs === 'undefined') {
+    // Kill-switch: Stop polling after ~5 seconds if the CDN fails
+    if (!window.hljsAttempts) window.hljsAttempts = 0;
+    if (window.hljsAttempts++ > 50) return console.error('Highlight.js failed to load.');
+    
+    setTimeout(() => highlightCode(container), 100);
+    return;
+  }
+  
+  container.querySelectorAll('pre code').forEach(block => {
+    delete block.dataset.highlighted; // Reset state for SPA routing
+    hljs.highlightElement(block);     // Highlight.js will auto-detect or use Markdown's tags
+  });
+}
+
 // ── Theme ────────────────────────────────────────────────────────────────────
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
@@ -684,6 +750,11 @@ function _tmShow() {
   document.getElementById('tm-a-text').innerHTML = card.ah || card.a;
   renderMath(document.getElementById('tm-q-text'));
   renderMath(document.getElementById('tm-a-text'));
+  
+  // Highlight code blocks inside the flashcard
+  highlightCode(document.getElementById('tm-q-text'));
+  highlightCode(document.getElementById('tm-a-text'));
+
   document.getElementById('tm-source').textContent = 'From: ' + card.title;
   document.getElementById('tm-a-block').classList.add('tm-hidden');
   document.getElementById('tm-judge').classList.add('tm-hidden');
@@ -809,6 +880,7 @@ HTML_TEMPLATE = """\
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{title}</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-light.min.css">
   <style>
 {css}
   </style>
@@ -844,6 +916,7 @@ HTML_TEMPLATE = """\
   </main>
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <script>
 {js}
   </script>
@@ -865,7 +938,7 @@ def build(vault_dir: str, output: str, title: str = None):
         title = vault.name.replace("_", " ").replace("-", " ").title()
 
     print(f"Loading vault: {vault}")
-    pages, svgs = load_vault(vault)
+    pages, svgs, section_titles = load_vault(vault)
     all_slugs = set(pages.keys())
     print(f"  Found {len(pages)} pages, {len(svgs)} SVG diagrams")
 
@@ -905,7 +978,10 @@ def build(vault_dir: str, output: str, title: str = None):
     named = sorted(k for k in section_map if k)
     order = named + ([""] if "" in section_map else [])
     sections = [
-        {"name": sec, "slugs": sorted(section_map[sec], key=lambda s: pages[s]["title"])}
+        {
+            "name": section_titles.get(sec, sec),  # Use pretty title from README if available
+            "slugs": sorted(section_map[sec], key=lambda s: pages[s]["title"])
+        }
         for sec in order
     ]
 
