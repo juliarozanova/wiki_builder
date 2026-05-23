@@ -1,0 +1,7 @@
+# Ignore Python bytecode files and cache directories
+*.pyc
+__pycache__/
+
+# Ignore log files
+*.log
+
