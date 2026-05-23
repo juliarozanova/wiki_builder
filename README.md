@@ -11,12 +11,10 @@ python3 wiki_builder/build.py <vault_dir> <output.html> [title]
 **Examples:**
 
 ```bash
-# Build knowledge_wiki/ → knowledge_wiki.html
-python3 wiki_builder/build.py knowledge_wiki/ knowledge_wiki.html "Knowledge Wiki"
-
 # Title defaults to the folder name if omitted
 python3 wiki_builder/build.py knowledge_wiki/ knowledge_wiki.html
 ```
+![image](./example_image.png)
 
 Open the output file directly in any browser — no server needed.
 
